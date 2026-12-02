@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gem Finder: design plan</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <nav><a href="index.html">&larr; Wiki</a> · <a href="gem-finder-architecture.html">Architecture plan</a></nav>
+  <h1>Gem Finder: design plan</h1>
+  <p class="lede">What the product does and how it behaves for the user.</p>
+
+  <h2>Problem</h2>
+  <p>Searching anime, manga, manhwa and novels by hand gives bad results: too much to sift through, hidden gems stay buried under popular titles, and results are full of things the user already consumed.</p>
+
+  <h2>What the product does</h2>
+  <p>A single page where the user picks a type, narrows with filters, and gets a ranked list of titles. The user marks titles as they browse, and the app ranks future results by what they liked.</p>
+
+  <h2>Scope decisions</h2>
+  <table>
+    <tr><th>Area</th><th>Decision</th><th>Why</th></tr>
+    <tr><td>Types</td><td>Anime, manga (JP), manhwa (KR), light novel</td><td>All come from one catalog. Web novels have no clean free API, so they are out of scope.</td></tr>
+    <tr><td>Filters</td><td>Genres (require), tags (require or exclude), status, minimum score, maximum popularity</td><td>Directly attack "too much to sift through".</td></tr>
+    <tr><td>Gem sort</td><td>Highest score first, lower popularity wins ties, used together with the popularity cap</td><td>Surfaces well-rated titles few people have seen.</td></tr>
+    <tr><td>Marking</td><td>Liked, Seen, Not interested, set from each card</td><td>This is how "already consumed" is handled. The user does not need an account or list import.</td></tr>
+    <tr><td>Hiding</td><td>Marked titles are hidden unless "Show marked titles too" is ticked</td><td>Keeps results fresh.</td></tr>
+    <tr><td>My taste sort</td><td>Each Liked title raises its tags and genres, each Not interested lowers them. Results rank by summed weight. Seen has no effect on ranking.</td><td>Transparent and needs no machine learning. The sidebar names the loved and avoided tags so the user can see why.</td></tr>
+    <tr><td>Backup</td><td>Marks can be exported and imported as JSON</td><td>Browser storage can be cleared.</td></tr>
+    <tr><td>Theme</td><td>Dark</td><td>User preference.</td></tr>
+  </table>
+
+  <h2>Behavior notes</h2>
+  <ul>
+    <li>Changing type, status, score or popularity re-queries. Changing sort or the hide toggle re-ranks what is already loaded.</li>
+    <li>"My taste" only reorders titles already loaded (50 per page). The user presses Load more to widen the pool.</li>
+    <li>The taste sort has no effect until the user has marked some titles. The sidebar says so.</li>
+    <li>Each card shows title, format, status, score, popularity, genres, top six tags, cover, and a link to AniList.</li>
+  </ul>
+
+  <h2>Variants</h2>
+  <ul>
+    <li><b>Live app</b> (<code>index.html</code>, GitHub Pages): queries AniList in real time, shows covers.</li>
+    <li><b>Artifact</b>: browses a fixed snapshot, because the Artifact sandbox cannot call AniList. Covers are embedded thumbnails. Export and import become copy and paste of the marks JSON. Opens in dark mode regardless of system theme.</li>
+  </ul>
+
+  <h2>Files touched</h2>
+  <ul>
+    <li><code>index.html</code></li>
+  </ul>
+</main>
+</body>
+</html>
