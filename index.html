@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gem Finder</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--fg:#e6e8ee;--mut:#8b91a1;--acc:#6ea8ff;--good:#4ade80;--bad:#f87171;--bd:#2a2f3a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+header{padding:12px 16px;border-bottom:1px solid var(--bd);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0 12px 0 0}
+main{display:grid;grid-template-columns:290px 1fr;gap:16px;padding:16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+aside{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px;align-self:start}
+label{display:block;margin:10px 0 3px;color:var(--mut);font-size:12px}
+select,input,button{background:#0f1115;color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;font:inherit;width:100%}
+button{cursor:pointer;width:auto}button:hover{border-color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.chip{padding:2px 8px;border-radius:99px;border:1px solid var(--bd);cursor:pointer;font-size:12px}
+.chip.inc{border-color:var(--good);color:var(--good)}.chip.exc{border-color:var(--bad);color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.card{display:flex;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px}
+.card img{width:84px;height:120px;object-fit:cover;border-radius:4px;flex:none;background:#222}
+.card h3{margin:0 0 2px;font-size:14px}.card h3 a{color:var(--fg);text-decoration:none}.card h3 a:hover{color:var(--acc)}
+.meta{color:var(--mut);font-size:12px}
+.tags{margin:4px 0;font-size:11px;color:var(--mut)}
+.acts{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}.acts button{padding:2px 8px;font-size:12px}
+.acts .on{border-color:var(--acc);color:var(--acc)}
+#status{color:var(--mut);margin:0 0 10px}
+.row{display:flex;gap:6px}
+.pill{background:#222733;border-radius:4px;padding:0 6px;font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Gem Finder</h1>
+  <span id="stats" class="meta"></span>
+  <span style="flex:1"></span>
+  <button id="exp">Export marks</button>
+  <button id="imp">Import marks</button>
+  <input type="file" id="impf" accept=".json" hidden>
+</header>
+<main>
+<aside>
+  <label>Type</label>
+  <select id="type">
+    <option value="anime">Anime</option>
+    <option value="manga">Manga (JP)</option>
+    <option value="manhwa" selected>Manhwa (KR)</option>
+    <option value="ln">Light novel</option>
+  </select>
+  <label>Genres (click: include)</label><div class="chips" id="genres"></div>
+  <label>Tags (click: include, again: exclude, again: clear)</label>
+  <input id="tagq" placeholder="search tags…" list="taglist" autocomplete="off">
+  <datalist id="taglist"></datalist>
+  <div class="chips" id="tagchips"></div>
+  <label>Status</label>
+  <select id="statusf"><option value="">Any</option><option>FINISHED</option><option>RELEASING</option></select>
+  <label>Min score: <span id="msv">70</span></label>
+  <input type="range" id="minscore" min="0" max="95" value="70">
+  <label>Max popularity (members/favs-ish): <span id="mpv">20000</span></label>
+  <input type="range" id="maxpop" min="1000" max="200000" step="1000" value="20000">
+  <label>Sort</label>
+  <select id="sort">
+    <option value="taste">My taste (tag weights)</option>
+    <option value="gem">Gem (score, low popularity)</option>
+    <option value="SCORE_DESC">Score</option>
+    <option value="POPULARITY_DESC">Popularity</option>
+    <option value="TRENDING_DESC">Trending</option>
+  </select>
+  <label><input type="checkbox" id="showhid" style="width:auto"> Show marked titles too</label>
+  <div class="row" style="margin-top:10px"><button id="go">Search</button><button id="more">Load more</button></div>
+  <div class="meta" style="margin-top:10px" id="weights"></div>
+</aside>
+<section>
+  <p id="status"></p>
+  <div class="grid" id="results"></div>
+</section>
+</main>
+<script>
+const API='https://graphql.anilist.co';
+const $=id=>document.getElementById(id);
+const LS='gemfinder.marks.v1';
+let marks={};try{marks=JSON.parse(localStorage.getItem(LS)||'{}')}catch(e){}
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify(marks))}catch(e){}};
+const state={genres:new Set(),tags:new Map(),page:1,items:[],hasNext:false,busy:false};
+const cache=new Map();
+
+async function gql(query,variables){
+  const key=JSON.stringify([query,variables]);
+  if(cache.has(key))return cache.get(key);
+  for(let i=0;i<3;i++){
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query,variables})});
+    if(r.status===429){await new Promise(s=>setTimeout(s,(+r.headers.get('Retry-After')||5)*1000));continue}
+    const j=await r.json();if(j.errors)throw new Error(j.errors[0].message);
+    cache.set(key,j.data);return j.data;
+  }
+  throw new Error('Rate limited, try again shortly');
+}
+
+const Q=`query($page:Int,$type:MediaType,$formats:[MediaFormat],$notFormats:[MediaFormat],$country:CountryCode,$genres:[String],$tagsIn:[String],$tagsNot:[String],$status:MediaStatus,$minScore:Int,$maxPop:Int,$sort:[MediaSort]){
+ Page(page:$page,perPage:50){pageInfo{hasNextPage}
+  media(type:$type,format_in:$formats,format_not_in:$notFormats,countryOfOrigin:$country,genre_in:$genres,tag_in:$tagsIn,tag_not_in:$tagsNot,status:$status,averageScore_greater:$minScore,popularity_lesser:$maxPop,sort:$sort,isAdult:false){
+   id siteUrl format status averageScore popularity genres
+   title{romaji english} coverImage{large} tags{name rank isMediaSpoiler}}}}`;
+
+function vars(){
+  const t=$('type').value,v={page:state.page,minScore:+$('minscore').value,maxPop:+$('maxpop').value};
+  if(t==='anime')v.type='ANIME';
+  else{v.type='MANGA';
+    if(t==='ln')v.formats=['NOVEL'];
+    else{v.notFormats=['NOVEL'];v.country=t==='manhwa'?'KR':'JP';}}
+  if(state.genres.size)v.genres=[...state.genres];
+  const inc=[...state.tags].filter(([,s])=>s==='inc').map(([n])=>n),exc=[...state.tags].filter(([,s])=>s==='exc').map(([n])=>n);
+  if(inc.length)v.tagsIn=inc;if(exc.length)v.tagsNot=exc;
+  if($('statusf').value)v.status=$('statusf').value;
+  const s=$('sort').value;
+  v.sort=[s==='taste'||s==='gem'?'SCORE_DESC':s];
+  return v;
+}
+
+function weights(){
+  const w={};
+  for(const m of Object.values(marks)){
+    const d=m.state==='liked'?1:m.state==='no'?-1:0;if(!d)continue;
+    for(const t of m.tags||[])w[t.name]=(w[t.name]||0)+d*(t.rank/100);
+    for(const g of m.genres||[])w['g:'+g]=(w['g:'+g]||0)+d*0.3;
+  }
+  return w;
+}
+function tasteScore(it,w){
+  let s=0;
+  for(const t of it.tags)if(!t.isMediaSpoiler)s+=(w[t.name]||0)*(t.rank/100);
+  for(const g of it.genres)s+=(w['g:'+g]||0);
+  return s;
+}
+
+async function search(append){
+  if(state.busy)return;state.busy=true;
+  if(!append){state.page=1;state.items=[];}
+  $('status').textContent='Loading…';
+  try{
+    const d=await gql(Q,vars());
+    state.items.push(...d.Page.media);state.hasNext=d.Page.pageInfo.hasNextPage;
+  }catch(e){$('status').textContent='Error: '+e.message;state.busy=false;return}
+  state.busy=false;render();
+}
+
+function render(){
+  const w=weights(),show=$('showhid').checked,sort=$('sort').value;
+  let list=state.items.filter(i=>show||!marks[i.id]);
+  if(sort==='taste')list=list.map(i=>({i,s:tasteScore(i,w)})).sort((a,b)=>b.s-a.s||b.i.averageScore-a.i.averageScore).map(x=>x.i);
+  $('status').textContent=`${list.length} shown (${state.items.length-list.length} hidden as marked)${state.hasNext?' — more available':''}`;
+  $('more').disabled=!state.hasNext;
+  $('results').innerHTML='';
+  for(const i of list){
+    const el=document.createElement('div');el.className='card';
+    const name=i.title.english||i.title.romaji,m=marks[i.id]?.state;
+    const top=i.tags.filter(t=>!t.isMediaSpoiler).sort((a,b)=>b.rank-a.rank).slice(0,6).map(t=>t.name).join(' · ');
+    el.innerHTML=`<img loading="lazy" src="${i.coverImage.large}" alt="">
+     <div><h3><a target="_blank" rel="noopener" href="${i.siteUrl}"></a></h3>
+     <div class="meta">${i.format||''} · ${i.status||''} · <span class="pill">★ ${i.averageScore??'–'}</span> <span class="pill">pop ${i.popularity}</span></div>
+     <div class="tags"></div><div class="tags"></div>
+     <div class="acts">${[['liked','👍 Liked'],['seen','Seen'],['no','🚫 Not interested']].map(([k,l])=>`<button data-k="${k}" class="${m===k?'on':''}">${l}</button>`).join('')}</div></div>`;
+    el.querySelector('a').textContent=name;
+    const ts=el.querySelectorAll('.tags');ts[0].textContent=i.genres.join(', ');ts[1].textContent=top;
+    el.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.k;
+      if(marks[i.id]?.state===k)delete marks[i.id];
+      else marks[i.id]={state:k,title:name,tags:i.tags.filter(t=>!t.isMediaSpoiler).map(t=>({name:t.name,rank:t.rank})),genres:i.genres};
+      save();render();
+    });
+    $('results').appendChild(el);
+  }
+  const n=Object.values(marks);
+  $('stats').textContent=`${n.filter(x=>x.state==='liked').length} liked · ${n.filter(x=>x.state==='no').length} rejected · ${n.filter(x=>x.state==='seen').length} seen`;
+  const top2=Object.entries(w).filter(([k])=>!k.startsWith('g:')).sort((a,b)=>b[1]-a[1]);
+  $('weights').textContent=top2.length?`Loved tags: ${top2.slice(0,5).map(x=>x[0]).join(', ')}. Avoided: ${top2.slice(-5).filter(x=>x[1]<0).map(x=>x[0]).join(', ')||'—'}`:'Mark titles Liked / Not interested to train taste ranking.';
+}
+
+function chips(){
+  const c=$('tagchips');c.innerHTML='';
+  for(const [n,s] of state.tags){
+    const e=document.createElement('span');e.className='chip '+s;e.textContent=(s==='exc'?'− ':'+ ')+n;
+    e.onclick=()=>{if(s==='inc')state.tags.set(n,'exc');else state.tags.delete(n);chips();};
+    c.appendChild(e);
+  }
+}
+
+async function init(){
+  try{
+    const d=await gql(`{GenreCollection MediaTagCollection{name isAdult}}`,{});
+    for(const g of d.GenreCollection.filter(g=>g!=='Hentai')){
+      const e=document.createElement('span');e.className='chip';e.textContent=g;
+      e.onclick=()=>{state.genres.has(g)?state.genres.delete(g):state.genres.add(g);e.classList.toggle('inc')};
+      $('genres').appendChild(e);
+    }
+    $('taglist').innerHTML=d.MediaTagCollection.filter(t=>!t.isAdult).map(t=>`<option value="${t.name.replace(/"/g,'&quot;')}">`).join('');
+  }catch(e){$('status').textContent='Could not load genre/tag lists: '+e.message}
+  search();
+}
+
+$('tagq').addEventListener('change',e=>{const v=e.target.value.trim();if(v){state.tags.set(v,'inc');chips();}e.target.value='';});
+$('minscore').oninput=e=>$('msv').textContent=e.target.value;
+$('maxpop').oninput=e=>$('mpv').textContent=e.target.value;
+$('go').onclick=()=>search(false);
+$('more').onclick=()=>{state.page++;search(true)};
+$('showhid').onchange=render;
+$('sort').onchange=render; // client-side for taste; Search re-queries for server sorts
+for(const id of['type','statusf'])$(id).onchange=()=>search(false);
+let deb;for(const id of['minscore','maxpop'])$(id).addEventListener('change',()=>{clearTimeout(deb);deb=setTimeout(()=>search(false),300)});
+$('sort').addEventListener('change',()=>{if(!['taste','gem'].includes($('sort').value)||state.items.length===0)search(false)});
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(marks,null,1)],{type:'application/json'}));a.download='gemfinder-marks.json';a.click()};
+$('imp').onclick=()=>$('impf').click();
+$('impf').onchange=async e=>{try{Object.assign(marks,JSON.parse(await e.target.files[0].text()));save();render()}catch(x){alert('Invalid file')}};
+init();
+</script>
+</body>
+</html>
